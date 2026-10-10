@@ -137,7 +137,7 @@ static void
 task_dump(const char *filename)
 {
         char *path = dirname(strdup(filename));
-        mkdirp(path, 755);
+        mkdirp(path, 0755);
         free(path);
 
         FILE *f = fopen(filename, "w");
@@ -476,7 +476,7 @@ main(int argc, char **argv)
                 char tmp[]   = "/tmp/todo/XXXXXX.lua";
 
                 char *path = dirname(strdup(tmp));
-                mkdirp(path, 755);
+                mkdirp(path, 0755);
                 free(path);
                 mkstemps(tmp, strlen(".lua"));
 
@@ -489,7 +489,7 @@ main(int argc, char **argv)
                         fprintf(f, TAB "{\n", TAB_C);
                         fprintf(f, TAB TAB "name = \"\",\n", TAB_C, TAB_C);
                         fprintf(f, TAB TAB "desc = \"\",\n", TAB_C, TAB_C);
-                        fprintf(f, TAB TAB "date = os.time({ year = %d, month = %d, day = %d, hour = %d, }),\n", TAB_C, TAB_C, tm->tm_year + 1900, tm->tm_mon, tm->tm_mday, tm->tm_hour);
+                        fprintf(f, TAB TAB "date = os.time({ year = %d, month = %d, day = %d, hour = %d, }),\n", TAB_C, TAB_C, tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour);
                         fprintf(f, TAB "},\n", TAB_C);
                         fprintf(f, "}\n");
                         fflush(f);
