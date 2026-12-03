@@ -133,6 +133,19 @@ mkdirp(const char *path, mode_t perms)
         return 0;
 }
 
+// writes s as a Lua string literal, so quotes, backslashes and newlines survive a reload
+static void
+fput_lua_str(FILE *f, const char *s)
+{
+        fputc('"', f);
+        for (; *s; s++) {
+                if (*s == '"' || *s == '\\') fputc('\\', f);
+                if (*s == '\n') fputs("\\n", f);
+                else fputc(*s, f);
+        }
+        fputc('"', f);
+}
+
 static void
 task_dump(const char *filename)
 {
@@ -140,9 +153,13 @@ task_dump(const char *filename)
         mkdirp(path, 0755);
         free(path);
 
-        FILE *f = fopen(filename, "w");
+        // write to a temp file and rename it, so a failed write never truncates the config
+        char *tmp;
+        asprintf(&tmp, "%s.tmp", filename);
+        FILE *f = fopen(tmp, "w");
         if (!f) {
-                fprintf(stderr, "Can not dump tasks to file %s\n", filename);
+                fprintf(stderr, "Can not dump tasks to file %s\n", tmp);
+                free(tmp);
                 return;
         }
 
@@ -150,27 +167,32 @@ task_dump(const char *filename)
         Da_foreach(task, g.tasks)
         {
                 fprintf(f, TAB "{\n", TAB_C);
-                fprintf(f, TAB TAB "name = \"%s\",\n", TAB_C, TAB_C, task->name);
-                if (task->desc) fprintf(f, TAB TAB "desc = \"%s\",\n", TAB_C, TAB_C, task->desc);
+                fprintf(f, TAB TAB "name = ", TAB_C, TAB_C);
+                fput_lua_str(f, task->name);
+                fprintf(f, ",\n");
+                if (task->desc) {
+                        fprintf(f, TAB TAB "desc = ", TAB_C, TAB_C);
+                        fput_lua_str(f, task->desc);
+                        fprintf(f, ",\n");
+                }
 
                 {
+                        // all fields always: os.time requires month/day and defaults hour to 12
                         time_t t      = (time_t) task->date;
                         struct tm *tm = localtime(&t);
-                        fprintf(f, TAB TAB "date = os.time({ ", TAB_C, TAB_C);
-                        if (tm->tm_year) fprintf(f, "year = %d, ", tm->tm_year + 1900);
-                        if (tm->tm_mon) fprintf(f, "month = %d, ", tm->tm_mon + 1);
-                        if (tm->tm_mday) fprintf(f, "day = %d, ", tm->tm_mday);
-                        if (tm->tm_hour) fprintf(f, "hour = %d, ", tm->tm_hour);
-                        if (tm->tm_min) fprintf(f, "min = %d, ", tm->tm_min);
-                        if (tm->tm_sec) fprintf(f, "sec = %d, ", tm->tm_sec);
-                        fprintf(f, "}),\n");
+                        fprintf(f, TAB TAB "date = os.time({ year = %d, month = %d, day = %d, hour = %d, min = %d, sec = %d, }),\n",
+                                TAB_C, TAB_C, tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec);
                 }
 
                 fprintf(f, TAB "},\n", TAB_C);
         }
         fprintf(f, "}\n");
 
-        fclose(f);
+        if (ferror(f) | fclose(f) || rename(tmp, filename)) {
+                fprintf(stderr, "Can not dump tasks to file %s: %s\n", filename, strerror(errno));
+                remove(tmp);
+        }
+        free(tmp);
 }
 
 typedef Da(char *) Command;
@@ -441,7 +463,7 @@ main(int argc, char **argv)
         }
 
         char *HOME = getenv("HOME");                                                   // to free
-        asprintf(&g.default_config, "%s/.config/%s/config.lua", HOME ?: ".", argv[0]); // to free
+        asprintf(&g.default_config, "%s/.config/%s/config.lua", HOME ?: ".", basename(argv[0])); // to free
 
         g.now       = time(NULL);
         g.tab_size  = atoi(c_tab_size);
@@ -470,8 +492,8 @@ main(int argc, char **argv)
         }
 
         if (new) {
-                list_tasks = true; // list task after the new one is created.
-                                   // Change to false to skip printing tasks.
+                list_tasks   = true; // list task after the new one is created.
+                                     // Change to false to skip printing tasks.
                 char *editor = getenv("EDITOR");
                 char tmp[]   = "/tmp/todo/XXXXXX.lua";
 
@@ -509,8 +531,8 @@ main(int argc, char **argv)
         }
 
         if (edit) {
-                list_tasks = true; // list task after the new one is created.
-                                   // Change to false to skip printing tasks.
+                list_tasks   = true; // list task after the new one is created.
+                                     // Change to false to skip printing tasks.
                 char *editor = getenv("EDITOR");
 
                 if (!editor) {
@@ -539,7 +561,11 @@ main(int argc, char **argv)
                 tasks_print();
         }
 
-        task_dump(g.default_config);
+        // only rewrite the config if it loaded fine (or does not exist yet), else a load error erases every task
+        if (ret == 0 || access(g.default_config, F_OK) != 0)
+                task_dump(g.default_config);
+        else
+                fprintf(stderr, "Not saving tasks: fix '%s' first\n", g.default_config);
 
         tasks_free();
         flag_free();
